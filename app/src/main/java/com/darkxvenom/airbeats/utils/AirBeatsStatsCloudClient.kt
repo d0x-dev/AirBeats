@@ -18,7 +18,8 @@ data class LocalStatsUpload(val userId: String, val user: String? = null, val na
 
 /** Firebase-authenticated stats client. No stats credential is shipped with the app. */
 class AirBeatsStatsCloudClient {
-    private val client = OkHttpClient.Builder().connectTimeout(8, TimeUnit.SECONDS).readTimeout(10, TimeUnit.SECONDS).writeTimeout(10, TimeUnit.SECONDS).build()
+    private val client: OkHttpClient
+        get() = sharedClient
 
     suspend fun readBoard(fileName: String = GLOBAL_STATS_FILE): Result<GlobalStatsBoard> = withContext(Dispatchers.IO) {
         runCatching {
@@ -89,5 +90,8 @@ class AirBeatsStatsCloudClient {
     private companion object {
         const val GLOBAL_STATS_FILE = "leaderboard"
         val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+        val sharedClient: OkHttpClient by lazy {
+            SharedOkHttp.clientWithTimeouts(connectSeconds = 8, readSeconds = 10, writeSeconds = 10)
+        }
     }
 }

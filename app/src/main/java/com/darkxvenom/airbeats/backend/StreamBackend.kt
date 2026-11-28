@@ -40,11 +40,22 @@ object StreamBackend {
 
     private const val TAG = "StreamBackend"
     private const val TTL_MS = 20 * 60_000L
+    private const val MAX_CACHE_ENTRIES = 150
     private val cache = ConcurrentHashMap<String, Pair<Long, Resolved>>()
-    private val http = OkHttpClient.Builder()
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    private val http by lazy {
+        com.darkxvenom.airbeats.utils.SharedOkHttp.clientWithTimeouts(connectSeconds = 15, readSeconds = 20, writeSeconds = 20)
+    }
 
     fun invalidate(id: String) { cache.keys.removeAll { it.startsWith("$id|") } }
+
+    private fun pruneCacheIfNeeded(now: Long) {
+        if (cache.size <= MAX_CACHE_ENTRIES) return
+        cache.entries.removeIf { (now - it.value.first) >= TTL_MS }
+        while (cache.size > MAX_CACHE_ENTRIES) {
+            val oldestKey = cache.entries.minByOrNull { it.value.first }?.key ?: break
+            cache.remove(oldestKey)
+        }
+    }
 
     /** One call for every provider: "JS:<id>" -> JioSaavn, anything else -> YouTube. */
     suspend fun resolve(
@@ -54,12 +65,16 @@ object StreamBackend {
         force: Boolean = false,
     ): Result<Resolved> = withContext(Dispatchers.IO) {
         val key = "$id|$quality"
-        if (!force) cache[key]?.let { (at, r) -> if (System.currentTimeMillis() - at < TTL_MS) return@withContext Result.success(r) }
+        val now = System.currentTimeMillis()
+        if (!force) cache[key]?.let { (at, r) -> if (now - at < TTL_MS) return@withContext Result.success(r) }
         runCatching {
             if (id.startsWith("JS:")) saavn(id.removePrefix("JS:"))
             else youtube(id, quality, avoidCodecs)
-        }.onSuccess { cache[key] = System.currentTimeMillis() to it }
-          .onFailure { Log.e(TAG, "Stream resolve failed for $id: ${it.message}", it) }
+        }.onSuccess {
+            val resolvedAt = System.currentTimeMillis()
+            cache[key] = resolvedAt to it
+            pruneCacheIfNeeded(resolvedAt)
+        }.onFailure { Log.e(TAG, "Stream resolve failed for $id: ${it.message}", it) }
     }
 
     // ── YouTube: NewPipeExtractor first (same as iTune), InnerTube direct-URL clients as fallback ──
@@ -169,7 +184,8 @@ object StreamBackend {
         val body = http.newCall(req).execute().use { check(it.isSuccessful) { "JioSaavn HTTP ${it.code}" }; it.body!!.string() }
         val root = JSONObject(body)
         val song = root.optJSONArray("songs")?.optJSONObject(0) ?: root.optJSONObject(id)
-            ?: root.keys().asSequence().mapNotNull { root.optJSONObject(it) }.first()
+            ?: root.keys().asSequence().mapNotNull { root.optJSONObject(it) }.firstOrNull()
+            ?: error("Song details missing for $id")
         val more = song.optJSONObject("more_info") ?: song
         val enc = more.optString("encrypted_media_url").ifBlank { error("No media url") }
         var stream = decrypt(enc).ifBlank { error("Decrypt failed") }

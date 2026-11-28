@@ -25,7 +25,7 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.withClip
 import androidx.core.graphics.withTranslation
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import androidx.core.graphics.drawable.toBitmap
 import android.view.View
@@ -154,9 +154,8 @@ object AirBeatsComposeToImage {
     private suspend fun loadCoverArt(context: Context, url: String?): Bitmap? {
         if (url == null) return null
         return runCatching {
-            val loader  = ImageLoader(context)
             val request = ImageRequest.Builder(context).data(url).size(512).allowHardware(false).build()
-            loader.execute(request).drawable?.toBitmap()
+            context.imageLoader.execute(request).drawable?.toBitmap()
         }.getOrNull()
     }
 

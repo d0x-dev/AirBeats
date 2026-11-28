@@ -307,7 +307,7 @@ constructor(
     private suspend fun buildUpload(userId: String): LocalStatsUpload? {
         val isNameSet = namePreferenceManager.isNameSet.first()
         val settings = context.dataStore.data.first()
-        val settingsEmail = settings[com.darkxvenom.airbeats.constants.AccountEmailKey]?.trim()?.takeIf { it.isNotBlank() }
+        val settingsEmail = settings[com.darkxvenom.airbeats.constants.AccountEmailKey]?.let { com.darkxvenom.airbeats.utils.CryptoManager.decrypt(it) }?.trim()?.takeIf { it.isNotBlank() }
         val managerEmail = namePreferenceManager.accountEmail.first().trim().takeIf { it.isNotBlank() }
         val effectiveEmail = (managerEmail ?: settingsEmail)?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
 
@@ -316,7 +316,8 @@ constructor(
         val effectiveName = (managerName ?: settingsName ?: effectiveEmail?.substringBefore("@"))?.ifBlank { null }
             ?: (android.os.Build.MODEL ?: "AirBeats User")
 
-        val isSignedIn = !effectiveEmail.isNullOrBlank() || settings[com.darkxvenom.airbeats.constants.InnerTubeCookieKey]?.isNotBlank() == true || isNameSet
+        val decryptedCookie = settings[com.darkxvenom.airbeats.constants.InnerTubeCookieKey]?.let { com.darkxvenom.airbeats.utils.CryptoManager.decrypt(it) }
+        val isSignedIn = !effectiveEmail.isNullOrBlank() || decryptedCookie?.isNotBlank() == true || isNameSet
 
         // Automatically sync email and username to namePreferenceManager if missing
         if (!effectiveEmail.isNullOrBlank() && managerEmail.isNullOrBlank()) {

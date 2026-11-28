@@ -270,7 +270,7 @@ class SyncUtils @Inject constructor(
     }
 
     suspend fun syncSpotifyPlaylists() {
-        val spDc = context.dataStore.data.first()[SpotifyCookieKey]
+        val spDc = context.dataStore.data.first()[SpotifyCookieKey]?.let { CryptoManager.decrypt(it) }
         if (spDc.isNullOrBlank()) return
 
         val cleanSpDc = if (spDc.startsWith("sp_dc=")) spDc.substringAfter("sp_dc=").substringBefore(";") else spDc

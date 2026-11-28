@@ -88,7 +88,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import androidx.core.graphics.drawable.toBitmap
 import com.darkxvenom.airbeats.LocalPlayerConnection
@@ -1025,9 +1025,8 @@ fun LyricsV2(
             if (coverUrl != null) {
                 withContext(Dispatchers.IO) {
                     try {
-                        val loader = ImageLoader(context)
-                        val req = ImageRequest.Builder(context).data(coverUrl).allowHardware(false).build()
-                        val result = loader.execute(req)
+                        val req = ImageRequest.Builder(context).data(coverUrl).size(128, 128).allowHardware(false).build()
+                        val result = context.imageLoader.execute(req)
                         val bmp = result.drawable?.toBitmap()
                         if (bmp != null) {
                             val palette = Palette.from(bmp).generate()

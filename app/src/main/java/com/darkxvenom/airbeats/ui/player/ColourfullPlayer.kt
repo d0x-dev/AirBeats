@@ -6,7 +6,7 @@ import com.darkxvenom.airbeats.ui.component.BottomSheetState
 import com.darkxvenom.airbeats.ui.component.bottomSheetDraggable
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.ui.platform.LocalContext
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.darkxvenom.airbeats.ui.theme.extractThemeColor
 import androidx.compose.foundation.Image
@@ -71,9 +71,10 @@ fun ColourfullPlayer(
     
     LaunchedEffect(colorInt, thumbnailUrl) {
         if (colorInt == 0 && thumbnailUrl != null) {
-            val result = ImageLoader(context).execute(
+            val result = context.imageLoader.execute(
                 ImageRequest.Builder(context)
                     .data(thumbnailUrl)
+                    .size(128, 128)
                     .allowHardware(false)
                     .build()
             )

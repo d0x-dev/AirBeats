@@ -37,6 +37,7 @@ import com.darkxvenom.airbeats.spotify.SpotifyAuth
 import com.darkxvenom.airbeats.ui.component.DevLogInBottomSheet
 import com.darkxvenom.airbeats.ui.component.DevLogInType
 import com.darkxvenom.airbeats.utils.dataStore
+import com.darkxvenom.airbeats.utils.setSensitiveString
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
@@ -62,9 +63,7 @@ fun SpotifyLoginScreen(
         if (spDc.isNotBlank()) {
             isFinished = true
             coroutineScope.launch(Dispatchers.Main) {
-                context.dataStore.edit { prefs ->
-                    prefs[SpotifyCookieKey] = spDc
-                }
+                context.dataStore.setSensitiveString(SpotifyCookieKey, spDc)
                 Toast.makeText(context, context.getString(R.string.login_success), Toast.LENGTH_SHORT).show()
                 navController.popBackStack()
             }

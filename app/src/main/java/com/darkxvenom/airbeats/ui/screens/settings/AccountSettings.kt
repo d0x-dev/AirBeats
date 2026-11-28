@@ -349,7 +349,7 @@ fun AccountSettings(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 // Discord Group
-                val discordToken by context.dataStore.data.map { it[DiscordTokenKey] ?: "" }.collectAsState(initial = "")
+                val discordToken by context.dataStore.data.map { com.darkxvenom.airbeats.utils.CryptoManager.decrypt(it[DiscordTokenKey] ?: "") }.collectAsState(initial = "")
                 val hasDiscordToken = discordToken.isNotEmpty()
                 val (discordRPC, onDiscordRPCChange) = rememberPreference(
                     key = EnableDiscordRPCKey,

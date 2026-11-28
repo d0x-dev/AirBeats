@@ -829,3 +829,6 @@ val AiTranslationLanguages = linkedMapOf(
 )
 
 val HasCompletedSetupKey = booleanPreferencesKey("has_completed_setup")
+val AutoCrashReportKey = booleanPreferencesKey("autoCrashReport")
+val CloudStatsSyncEnabledKey = booleanPreferencesKey("cloudStatsSyncEnabled")
+val CloudBackupEnabledKey = booleanPreferencesKey("cloudBackupEnabled")

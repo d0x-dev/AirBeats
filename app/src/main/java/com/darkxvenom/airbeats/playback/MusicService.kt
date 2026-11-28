@@ -193,6 +193,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -991,7 +992,11 @@ class MusicService :
             }
 
         dataStore.data
-            .map { it[DiscordTokenKey] to (it[EnableDiscordRPCKey] ?: true) }
+            .map {
+                val rawToken = it[DiscordTokenKey]
+                val decryptedToken = rawToken?.let { tok -> com.darkxvenom.airbeats.utils.CryptoManager.decrypt(tok) }
+                decryptedToken to (it[EnableDiscordRPCKey] ?: true)
+            }
             .debounce(300)
             .distinctUntilChanged()
             .collect(scope) { (key, enabled) ->
@@ -3136,13 +3141,16 @@ class MusicService :
         if (isPlaying) {
             ensureVisualizer()
             simultaneousAudioProcessor.onPlay()
-            playbackProgressTrackingJob = scope.launch(Dispatchers.IO) {
-                while (isActive) {
-                    delay(1000L)
-                    val currentId = withContext(Dispatchers.Main) { player.currentMediaItem?.mediaId }
-                    val posSec = withContext(Dispatchers.Main) { (player.currentPosition / 1000L).coerceAtLeast(0L) }
-                    if (currentId != null) {
-                        com.darkxvenom.airbeats.data.auth.YouTubePlaybackTracker.onProgress(currentId, posSec)
+            if (!YouTube.cookie.isNullOrBlank()) {
+                playbackProgressTrackingJob = scope.launch(Dispatchers.IO) {
+                    while (isActive) {
+                        delay(1000L)
+                        val (currentId, posSec) = withContext(Dispatchers.Main) {
+                            player.currentMediaItem?.mediaId to (player.currentPosition / 1000L).coerceAtLeast(0L)
+                        }
+                        if (currentId != null) {
+                            com.darkxvenom.airbeats.data.auth.YouTubePlaybackTracker.onProgress(currentId, posSec)
+                        }
                     }
                 }
             }
@@ -4227,7 +4235,7 @@ class MusicService :
 
                     if (alternativeUrl != null) {
                         // Verificar accesibilidad de URL con una solicitud HEAD
-                        val client = OkHttpClient.Builder()
+                        val client = mediaOkHttpClient.newBuilder()
                             .connectTimeout(2, TimeUnit.SECONDS)
                             .readTimeout(2, TimeUnit.SECONDS)
                             .build()
@@ -4502,6 +4510,9 @@ class MusicService :
             castPlayback?.release()
             castPlayback = null
         }
+        songUrlCache.clear()
+        spotifyMatchCache.clear()
+        scope.cancel()
         super.onDestroy()
     }
 

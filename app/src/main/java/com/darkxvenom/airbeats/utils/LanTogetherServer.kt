@@ -391,17 +391,29 @@ class LanTogetherServer(
 
                 val length = end - start + 1L
                 val fis = java.io.FileInputStream(localFile)
-                if (start > 0) {
-                    fis.skip(start)
-                }
+                try {
+                    var remainingToSkip = start
+                    while (remainingToSkip > 0L) {
+                        val skipped = fis.skip(remainingToSkip)
+                        if (skipped <= 0L) {
+                            if (fis.read() == -1) break
+                            remainingToSkip--
+                        } else {
+                            remainingToSkip -= skipped
+                        }
+                    }
 
-                val status = if (range == null) Response.Status.OK else Response.Status.PARTIAL_CONTENT
-                val response = newFixedLengthResponse(status, mimeType, fis, length)
-                response.addHeader("Accept-Ranges", "bytes")
-                if (range != null) {
-                    response.addHeader("Content-Range", "bytes $start-$end/$total")
+                    val status = if (range == null) Response.Status.OK else Response.Status.PARTIAL_CONTENT
+                    val response = newFixedLengthResponse(status, mimeType, fis, length)
+                    response.addHeader("Accept-Ranges", "bytes")
+                    if (range != null) {
+                        response.addHeader("Content-Range", "bytes $start-$end/$total")
+                    }
+                    return cors(response)
+                } catch (e: Exception) {
+                    runCatching { fis.close() }
+                    throw e
                 }
-                return cors(response)
             }
         }
 
@@ -540,7 +552,10 @@ class LanTogetherServer(
         val files = HashMap<String, String>()
         session.parseBody(files)
         val postData = files["postData"].orEmpty()
-        return if (postData.isNotBlank()) JSONObject(postData) else JSONObject()
+        if (postData.length > 256 * 1024) {
+            throw IllegalArgumentException("Request body too large")
+        }
+        return if (postData.isNotBlank()) runCatching { JSONObject(postData) }.getOrDefault(JSONObject()) else JSONObject()
     }
 
     private fun jsonResponse(json: JSONObject): Response {

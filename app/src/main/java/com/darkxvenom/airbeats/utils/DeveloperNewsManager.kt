@@ -38,10 +38,7 @@ object DeveloperNewsManager {
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(20, TimeUnit.SECONDS)
-            .build()
+        SharedOkHttp.clientWithTimeouts(connectSeconds = 15, readSeconds = 20, writeSeconds = 15)
     }
 
     fun init(context: Context) {

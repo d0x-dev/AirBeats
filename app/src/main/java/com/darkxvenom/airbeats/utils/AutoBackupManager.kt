@@ -105,11 +105,21 @@ object AutoBackupManager {
     const val PLAYLIST_IMAGES_DIR = "playlist_images"
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(30, TimeUnit.SECONDS)
-            .writeTimeout(30, TimeUnit.SECONDS)
-            .build()
+        SharedOkHttp.clientWithTimeouts(connectSeconds = 15, readSeconds = 30, writeSeconds = 30)
+    }
+
+    private fun safeResolveChild(baseDir: File, relativePath: String): File? {
+        val normalized = relativePath.replace('\\', '/').trimStart('/')
+        if (normalized.isBlank() || normalized.split('/').any { it == ".." || it == "." || it.isBlank() }) {
+            return null
+        }
+        val candidate = File(baseDir, normalized)
+        val baseCanonical = runCatching { baseDir.canonicalPath }.getOrNull() ?: return null
+        val candidateCanonical = runCatching { candidate.canonicalPath }.getOrNull() ?: return null
+        if (!candidateCanonical.startsWith(baseCanonical + File.separator)) {
+            return null
+        }
+        return candidate
     }
 
     fun getDeviceId(context: Context): String {
@@ -762,13 +772,14 @@ object AutoBackupManager {
                             val relName = entry.name.removePrefix("datastore/")
                             val isUserNameEntry = relName.contains("user_name_preferences")
                             val isAvatarEntry = relName.contains("avatar_preferences")
-                            if (relName.isNotBlank()) {
+                            val datastoreDir = context.filesDir / "datastore"
+                            val destFile = if (!entry.isDirectory) safeResolveChild(datastoreDir, relName) else null
+                            if (destFile != null) {
                                 if (isUserNameEntry && currentUserName.isNotBlank()) {
                                     Timber.d("AutoBackupManager: Preserving universal username '$currentUserName', skipping backup datastore overwrite")
                                 } else if (isAvatarEntry && currentAvatar !is AvatarSelection.Default) {
                                     Timber.d("AutoBackupManager: Preserving universal avatar, skipping backup datastore overwrite")
                                 } else {
-                                    val destFile = context.filesDir / "datastore" / relName
                                     destFile.parentFile?.mkdirs()
                                     destFile.outputStream().use { outputStream ->
                                         inputStream.copyTo(outputStream)
@@ -902,8 +913,9 @@ object AutoBackupManager {
 
                         entry.name.startsWith("$PLAYLIST_IMAGES_DIR/") -> {
                             val relName = entry.name.removePrefix("$PLAYLIST_IMAGES_DIR/")
-                            if (relName.isNotBlank()) {
-                                val destFile = context.filesDir / PLAYLIST_IMAGES_DIR / relName
+                            val imagesDir = context.filesDir / PLAYLIST_IMAGES_DIR
+                            val destFile = if (!entry.isDirectory) safeResolveChild(imagesDir, relName) else null
+                            if (destFile != null) {
                                 destFile.parentFile?.mkdirs()
                                 destFile.outputStream().use { outputStream ->
                                     inputStream.copyTo(outputStream)
@@ -1006,13 +1018,17 @@ object AutoBackupManager {
     }
 
     suspend fun uploadToCloud(context: Context, backupFile: File): Boolean = withContext(Dispatchers.IO) {
+        val baseUrl = RemoteConfigManager.statsBaseUrl.trimEnd('/')
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://")) {
+            return@withContext false
+        }
         if (!backupFile.exists() || backupFile.length() == 0L) {
             Timber.w("AutoBackupManager: Cannot upload non-existent or empty backup file")
             return@withContext false
         }
         return@withContext try {
             val cloudFile = getDeviceCloudFilePath(context)
-            val url = "${RemoteConfigManager.statsBaseUrl}/upload?file=${URLEncoder.encode(cloudFile, "UTF-8")}"
+            val url = "$baseUrl/upload?file=${URLEncoder.encode(cloudFile, "UTF-8")}"
             val mediaType = "application/octet-stream".toMediaTypeOrNull()
             val requestBody = backupFile.asRequestBody(mediaType)
             val request = Request.Builder()
@@ -1036,9 +1052,13 @@ object AutoBackupManager {
     }
 
     suspend fun downloadFromCloud(context: Context, destinationFile: File): Boolean = withContext(Dispatchers.IO) {
+        val baseUrl = RemoteConfigManager.statsBaseUrl.trimEnd('/')
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://")) {
+            return@withContext false
+        }
         return@withContext try {
             val cloudFile = getDeviceCloudFilePath(context)
-            val url = "${RemoteConfigManager.statsBaseUrl}/download?file=${URLEncoder.encode(cloudFile, "UTF-8")}"
+            val url = "$baseUrl/download?file=${URLEncoder.encode(cloudFile, "UTF-8")}"
             val request = Request.Builder()
                 .url(url)
                 .get()
@@ -1075,9 +1095,13 @@ object AutoBackupManager {
     }
 
     suspend fun deleteFromCloud(context: Context): Boolean = withContext(Dispatchers.IO) {
+        val baseUrl = RemoteConfigManager.statsBaseUrl.trimEnd('/')
+        if (baseUrl.isBlank() || !baseUrl.startsWith("https://")) {
+            return@withContext false
+        }
         return@withContext try {
             val cloudFile = getDeviceCloudFilePath(context)
-            val url = "${RemoteConfigManager.statsBaseUrl}/delete?file=${URLEncoder.encode(cloudFile, "UTF-8")}"
+            val url = "$baseUrl/delete?file=${URLEncoder.encode(cloudFile, "UTF-8")}"
             val request = Request.Builder()
                 .url(url)
                 .post("".toRequestBody(null))

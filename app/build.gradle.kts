@@ -38,6 +38,21 @@ if (!googleServicesFile.exists()) {
                 }
               ],
               "services": {}
+            },
+            {
+              "client_info": {
+                "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                "android_client_info": {
+                  "package_name": "com.darkxvenom.airbeats.debug"
+                }
+              },
+              "oauth_client": [],
+              "api_key": [
+                {
+                  "current_key": "dummy_api_key"
+                }
+              ],
+              "services": {}
             }
           ],
           "configuration_version": "1"

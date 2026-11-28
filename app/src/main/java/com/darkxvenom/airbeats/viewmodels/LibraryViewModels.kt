@@ -165,7 +165,7 @@ constructor(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             context.dataStore.data
-                .map { it[InnerTubeCookieKey] }
+                .map { com.darkxvenom.airbeats.utils.CryptoManager.decrypt(it[InnerTubeCookieKey].orEmpty()).takeIf { s -> s.isNotBlank() } }
                 .distinctUntilChanged()
                 .collect { cookie ->
                     if (com.darkxvenom.airbeats.data.auth.hasApiSid(cookie)) {
@@ -277,7 +277,7 @@ constructor(
     init {
         viewModelScope.launch(Dispatchers.IO) {
             context.dataStore.data
-                .map { it[InnerTubeCookieKey] }
+                .map { com.darkxvenom.airbeats.utils.CryptoManager.decrypt(it[InnerTubeCookieKey].orEmpty()).takeIf { s -> s.isNotBlank() } }
                 .distinctUntilChanged()
                 .collect { cookie ->
                     if (!cookie.isNullOrBlank() && com.darkxvenom.airbeats.data.auth.hasApiSid(cookie)) {
@@ -287,7 +287,7 @@ constructor(
         }
         viewModelScope.launch(Dispatchers.IO) {
             context.dataStore.data
-                .map { it[SpotifyCookieKey] }
+                .map { com.darkxvenom.airbeats.utils.CryptoManager.decrypt(it[SpotifyCookieKey].orEmpty()).takeIf { s -> s.isNotBlank() } }
                 .distinctUntilChanged()
                 .collect { spDc ->
                     if (!spDc.isNullOrBlank()) {

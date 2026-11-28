@@ -35,7 +35,7 @@ object SpotifyImporter {
             // 0. Ensure Spotify access token from dataStore if available
             if (Spotify.accessToken.isNullOrBlank() && context != null) {
                 runCatching {
-                    val spDc = context.dataStore.data.first()[SpotifyCookieKey]
+                    val spDc = context.dataStore.data.first()[SpotifyCookieKey]?.let { CryptoManager.decrypt(it) }
                     if (!spDc.isNullOrBlank()) {
                         SpotifyAuth.fetchAccessToken(spDc).onSuccess { token ->
                             Spotify.accessToken = token.accessToken
@@ -165,7 +165,7 @@ object SpotifyImporter {
             // 0. Ensure Spotify access token from dataStore if available
             if (Spotify.accessToken.isNullOrBlank() && context != null) {
                 runCatching {
-                    val spDc = context.dataStore.data.first()[SpotifyCookieKey]
+                    val spDc = context.dataStore.data.first()[SpotifyCookieKey]?.let { CryptoManager.decrypt(it) }
                     if (!spDc.isNullOrBlank()) {
                         SpotifyAuth.fetchAccessToken(spDc).onSuccess { token ->
                             Spotify.accessToken = token.accessToken

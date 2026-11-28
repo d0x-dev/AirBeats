@@ -33,6 +33,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -227,7 +228,7 @@ class PlayerConnection(
             _volume.value = player.volume
 
             // Inicializar estado de like
-            CoroutineScope(Dispatchers.IO).launch {
+            updateScope.launch(Dispatchers.IO) {
                 updateLikeStatusForCurrentSong()
             }
 
@@ -959,7 +960,7 @@ class PlayerConnection(
         lastPosition = 0L
 
         // Actualizar estado de like cuando cambia la canción
-        CoroutineScope(Dispatchers.IO).launch {
+        updateScope.launch(Dispatchers.IO) {
             updateLikeStatusForCurrentSong()
         }
 
@@ -1113,13 +1114,17 @@ class PlayerConnection(
 
         // Cancelar actualizaciones pendientes
         pendingWidgetUpdate?.let { widgetUpdateHandler.removeCallbacks(it) }
+        widgetUpdateHandler.removeCallbacksAndMessages(null)
+        progressUpdateHandler.removeCallbacksAndMessages(null)
 
         try {
             player.removeListener(this)
+            player.removeListener(widgetPlayerListener)
         } catch (e: Exception) {
             Log.e(TAG, "Error removing player listener", e)
         }
 
+        updateScope.cancel()
         instance = null
 
         Log.d(TAG, "PlayerConnection disposed")
