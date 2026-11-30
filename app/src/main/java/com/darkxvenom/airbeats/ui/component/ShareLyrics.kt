@@ -37,6 +37,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -317,6 +318,7 @@ fun LyricsImageCard(
 ) {
     var isGenerating by remember { mutableStateOf(false) }
     val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
 
     Column(
         modifier = modifier
@@ -331,7 +333,7 @@ fun LyricsImageCard(
                 onSaveImage = {
                     isGenerating = true
                     onSaveImage()
-                    kotlinx.coroutines.GlobalScope.launch {
+                    coroutineScope.launch {
                         kotlinx.coroutines.delay(1500)
                         isGenerating = false
                     }

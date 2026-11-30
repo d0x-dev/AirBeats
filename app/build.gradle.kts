@@ -38,6 +38,21 @@ if (!googleServicesFile.exists()) {
                 }
               ],
               "services": {}
+            },
+            {
+              "client_info": {
+                "mobilesdk_app_id": "1:000000000000:android:0000000000000000000000",
+                "android_client_info": {
+                  "package_name": "com.darkxvenom.airbeats.debug"
+                }
+              },
+              "oauth_client": [],
+              "api_key": [
+                {
+                  "current_key": "dummy_api_key"
+                }
+              ],
+              "services": {}
             }
           ],
           "configuration_version": "1"
@@ -78,8 +93,8 @@ android {
         applicationId = "com.darkxvenom.airbeats"
         minSdk = 24
         targetSdk = 35
-        versionCode = 246
-        versionName = "6.3.0"
+        versionCode = 247
+        versionName = "6.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Keep the app's supported languages while stripping unrelated third-party library locales

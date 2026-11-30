@@ -40,6 +40,9 @@ import androidx.navigation.NavController
 import com.darkxvenom.airbeats.LocalDatabase
 import com.darkxvenom.airbeats.LocalPlayerAwareWindowInsets
 import com.darkxvenom.airbeats.R
+import com.darkxvenom.airbeats.constants.AutoCrashReportKey
+import com.darkxvenom.airbeats.constants.CloudBackupEnabledKey
+import com.darkxvenom.airbeats.constants.CloudStatsSyncEnabledKey
 import com.darkxvenom.airbeats.constants.DisableScreenshotKey
 import com.darkxvenom.airbeats.constants.PauseListenHistoryKey
 import com.darkxvenom.airbeats.constants.PauseSearchHistoryKey
@@ -68,6 +71,18 @@ fun PrivacySettings(
     )
     val (disableScreenshot, onDisableScreenshotChange) = rememberPreference(
         key = DisableScreenshotKey,
+        defaultValue = false
+    )
+    val (autoCrashReport, onAutoCrashReportChange) = rememberPreference(
+        key = AutoCrashReportKey,
+        defaultValue = true
+    )
+    val (cloudStatsSyncEnabled, onCloudStatsSyncEnabledChange) = rememberPreference(
+        key = CloudStatsSyncEnabledKey,
+        defaultValue = true
+    )
+    val (cloudBackupEnabled, onCloudBackupEnabledChange) = rememberPreference(
+        key = CloudBackupEnabledKey,
         defaultValue = false
     )
 
@@ -123,6 +138,27 @@ fun PrivacySettings(
                     icon = { Icon(painterResource(R.drawable.screenshot), null) },
                     checked = disableScreenshot,
                     onCheckedChange = onDisableScreenshotChange
+                )},
+                {SwitchPreference(
+                    title = { Text("Cloud stats leaderboard sync") },
+                    description = "Share listening totals with the global leaderboard",
+                    icon = { Icon(painterResource(R.drawable.sync), null) },
+                    checked = cloudStatsSyncEnabled,
+                    onCheckedChange = onCloudStatsSyncEnabledChange
+                )},
+                {SwitchPreference(
+                    title = { Text("Automatic cloud device backup") },
+                    description = "Upload encrypted local app backups when leaving the app",
+                    icon = { Icon(painterResource(R.drawable.backup), null) },
+                    checked = cloudBackupEnabled,
+                    onCheckedChange = onCloudBackupEnabledChange
+                )},
+                {SwitchPreference(
+                    title = { Text("Automatic crash reporting") },
+                    description = "Send sanitized fatal crash logs to help improve stability",
+                    icon = { Icon(painterResource(R.drawable.bug_report), null) },
+                    checked = autoCrashReport,
+                    onCheckedChange = onAutoCrashReportChange
                 )},
             )
         )

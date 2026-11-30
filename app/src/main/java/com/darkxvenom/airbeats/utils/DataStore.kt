@@ -28,6 +28,32 @@ val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "se
 // Cache for DataStore values to avoid blocking calls
 @PublishedApi internal val dataStoreCache = ConcurrentHashMap<String, Any?>()
 @PublishedApi internal val dataStoreScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+@PublishedApi internal val SENSITIVE_PREFERENCE_KEYS = setOf(
+    "discordToken",
+    "innerTubeCookie",
+    "accountEmail",
+    "spotifyCookie",
+)
+
+fun Preferences.getDecrypted(key: Preferences.Key<String>): String? {
+    val raw = this[key] ?: return null
+    return if (key.name in SENSITIVE_PREFERENCE_KEYS) CryptoManager.decrypt(raw) else raw
+}
+
+suspend fun DataStore<Preferences>.setSensitiveString(
+    key: Preferences.Key<String>,
+    value: String,
+) {
+    dataStoreCache[key.name] = value
+    val storedValue = if (value.isNotEmpty() && key.name in SENSITIVE_PREFERENCE_KEYS) {
+        CryptoManager.encrypt(value)
+    } else {
+        value
+    }
+    edit { prefs ->
+        prefs[key] = storedValue
+    }
+}
 
 operator fun <T> DataStore<Preferences>.get(key: Preferences.Key<T>): T? {
     val cacheKey = key.name
@@ -48,8 +74,14 @@ fun <T> DataStore<Preferences>.get(
         }
     }.getOrNull()
     if (diskVal != null) {
-        dataStoreCache[key.name] = diskVal
-        return diskVal
+        @Suppress("UNCHECKED_CAST")
+        val finalValue = if (diskVal is String && key.name in SENSITIVE_PREFERENCE_KEYS) {
+            CryptoManager.decrypt(diskVal) as T
+        } else {
+            diskVal
+        }
+        dataStoreCache[key.name] = finalValue
+        return finalValue
     }
     return defaultValue
 }
@@ -60,7 +92,8 @@ suspend fun <T> DataStore<Preferences>.getSuspend(key: Preferences.Key<T>): T? {
     @Suppress("UNCHECKED_CAST")
     if (dataStoreCache.containsKey(cacheKey)) return dataStoreCache[cacheKey] as? T
     val value = data.first()[key]
-    val finalValue = if (value is String && (cacheKey == "discordToken" || cacheKey == "innerTubeCookie" || cacheKey == "accountEmail" || cacheKey == "spotifyCookie")) {
+    @Suppress("UNCHECKED_CAST")
+    val finalValue = if (value is String && cacheKey in SENSITIVE_PREFERENCE_KEYS) {
         CryptoManager.decrypt(value) as T
     } else {
         value
@@ -77,20 +110,39 @@ suspend fun <T> DataStore<Preferences>.getSuspend(
 // Initialize cache - call this from App.onCreate()
 suspend fun DataStore<Preferences>.initializeCache() {
     val prefs = data.first()
+    val keysToEncrypt = mutableListOf<Pair<Preferences.Key<String>, String>>()
     prefs.asMap().forEach { (key, value) ->
         val cacheKey = key.name
-        val decryptedValue = if (value is String && (cacheKey == "discordToken" || cacheKey == "innerTubeCookie" || cacheKey == "accountEmail" || cacheKey == "spotifyCookie")) {
+        val decryptedValue = if (value is String && cacheKey in SENSITIVE_PREFERENCE_KEYS) {
+            if (value.isNotEmpty() && !value.startsWith(CryptoManager.ENC_PREFIX)) {
+                @Suppress("UNCHECKED_CAST")
+                (key as? Preferences.Key<String>)?.let { keysToEncrypt.add(kotlin.Pair(it, value)) }
+            }
             CryptoManager.decrypt(value)
         } else {
             value
         }
         dataStoreCache[cacheKey] = decryptedValue
     }
+    if (keysToEncrypt.isNotEmpty()) {
+        dataStoreScope.launch {
+            runCatching {
+                edit { mutablePrefs ->
+                    keysToEncrypt.forEach { (prefKey, plainValue) ->
+                        val encrypted = CryptoManager.encrypt(plainValue)
+                        if (encrypted.startsWith(CryptoManager.ENC_PREFIX)) {
+                            mutablePrefs[prefKey] = encrypted
+                        }
+                    }
+                }
+            }
+        }
+    }
     dataStoreScope.launch {
         data.collect { updatedPrefs ->
             updatedPrefs.asMap().forEach { (key, value) ->
                 val cacheKey = key.name
-                val decryptedValue = if (value is String && (cacheKey == "discordToken" || cacheKey == "innerTubeCookie" || cacheKey == "accountEmail" || cacheKey == "spotifyCookie")) {
+                val decryptedValue = if (value is String && cacheKey in SENSITIVE_PREFERENCE_KEYS) {
                     CryptoManager.decrypt(value)
                 } else {
                     value
@@ -123,7 +175,15 @@ fun <T> rememberPreference(
     val state =
         remember(key) {
             context.dataStore.data
-                .map { it[key] ?: defaultValue }
+                .map { prefs ->
+                    val raw = prefs[key] ?: defaultValue
+                    @Suppress("UNCHECKED_CAST")
+                    if (raw is String && key.name in SENSITIVE_PREFERENCE_KEYS) {
+                        CryptoManager.decrypt(raw) as T
+                    } else {
+                        raw
+                    }
+                }
                 .distinctUntilChanged()
         }.collectAsState(context.dataStore[key] ?: defaultValue)
 
@@ -134,9 +194,15 @@ fun <T> rememberPreference(
                 set(value) {
                     // Update cache immediately
                     dataStoreCache[key.name] = value
+                    val valueToPersist = if (value is String && value.isNotEmpty() && key.name in SENSITIVE_PREFERENCE_KEYS) {
+                        @Suppress("UNCHECKED_CAST")
+                        CryptoManager.encrypt(value) as T
+                    } else {
+                        value
+                    }
                     dataStoreScope.launch {
                         context.dataStore.edit {
-                            it[key] = value
+                            it[key] = valueToPersist
                         }
                     }
                 }

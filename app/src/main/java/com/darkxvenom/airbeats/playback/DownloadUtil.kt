@@ -20,6 +20,7 @@ import com.darkxvenom.airbeats.db.entities.FormatEntity
 import com.darkxvenom.airbeats.di.DownloadCache
 import com.darkxvenom.airbeats.di.PlayerCache
 import com.darkxvenom.airbeats.extensions.tryOrNull
+import com.darkxvenom.airbeats.utils.SharedOkHttp
 import com.darkxvenom.airbeats.utils.YTPlayerUtils
 import com.darkxvenom.airbeats.utils.enumPreference
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -30,7 +31,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.runBlocking
-import okhttp3.OkHttpClient
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executor
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -47,7 +48,7 @@ constructor(
 ) {
     private val connectivityManager = context.getSystemService<ConnectivityManager>()!!
     private val downloadQuality by enumPreference(context, DownloadQualityKey, AudioQuality.HIGH)
-    private val songUrlCache = HashMap<String, Pair<String, Long>>()
+    private val songUrlCache = ConcurrentHashMap<String, Pair<String, Long>>()
     private val dataSourceFactory =
         ResolvingDataSource.Factory(
             CacheDataSource
@@ -55,8 +56,8 @@ constructor(
                 .setCache(playerCache)
                 .setUpstreamDataSourceFactory(
                     OkHttpDataSource.Factory(
-                        OkHttpClient
-                            .Builder()
+                        SharedOkHttp.baseClient
+                            .newBuilder()
                             .proxy(YouTube.proxy)
                             .build(),
                     ),
@@ -93,16 +94,21 @@ constructor(
             }.getOrThrow()
             val format = playbackData.format
 
+            val codecs = format.mimeType
+                .substringAfter("codecs=", "")
+                .substringBefore(";")
+                .trim()
+                .removeSurrounding("\"")
             database.query {
                 upsert(
                     FormatEntity(
                         id = mediaId,
                         itag = format.itag,
-                        mimeType = format.mimeType.split(";")[0],
-                        codecs = format.mimeType.split("codecs=")[1].removeSurrounding("\""),
+                        mimeType = format.mimeType.substringBefore(";").trim(),
+                        codecs = codecs,
                         bitrate = format.bitrate,
                         sampleRate = format.audioSampleRate,
-                        contentLength = format.contentLength!!,
+                        contentLength = format.contentLength ?: 0L,
                         loudnessDb = playbackData.audioConfig?.loudnessDb,
                         playbackUrl = playbackData.streamUrl
                     ),
@@ -143,9 +149,10 @@ constructor(
 
     init {
         val result = mutableMapOf<String, Download>()
-        val cursor = downloadManager.downloadIndex.getDownloads()
-        while (cursor.moveToNext()) {
-            result[cursor.download.request.id] = cursor.download
+        downloadManager.downloadIndex.getDownloads().use { cursor ->
+            while (cursor.moveToNext()) {
+                result[cursor.download.request.id] = cursor.download
+            }
         }
         downloads.value = result
         downloadManager.addListener(

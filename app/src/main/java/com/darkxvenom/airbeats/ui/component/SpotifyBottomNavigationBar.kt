@@ -33,7 +33,7 @@ fun SpotifyBottomNavigationBar(
             )
     ) {
         NavigationBar(
-            windowInsets = WindowInsets(0, 0, 0, 0),
+            windowInsets = NavigationBarDefaults.windowInsets,
             containerColor = Color.Transparent,
         ) {
             items.forEachIndexed { index, item ->
@@ -63,9 +63,6 @@ fun SpotifyBottomNavigationBar(
                         unselectedTextColor = Color.Gray,
                         indicatorColor = Color.Transparent
                     ),
-                    modifier = Modifier.windowInsetsPadding(
-                        NavigationBarDefaults.windowInsets
-                    )
                 )
             }
         }

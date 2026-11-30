@@ -27,7 +27,7 @@ import androidx.annotation.DrawableRes
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.media3.common.Player
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import coil.request.SuccessResult
 import com.darkxvenom.airbeats.R
@@ -82,6 +82,8 @@ class DynamicIslandService : Service(), Player.Listener {
     private var islandAccentColor = Color.rgb(229, 19, 69)
     private var islandTextColor = Color.WHITE
     private var pauseDismissJob: Job? = null
+    private var lastLoadedArtworkUrl: String? = null
+    private var artworkLoadJob: Job? = null
 
     private val isLandscape: Boolean
         get() = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -230,7 +232,19 @@ class DynamicIslandService : Service(), Player.Listener {
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
-        updateIsland()
+        if (events.containsAny(
+                Player.EVENT_MEDIA_ITEM_TRANSITION,
+                Player.EVENT_MEDIA_METADATA_CHANGED,
+                Player.EVENT_PLAYBACK_STATE_CHANGED,
+                Player.EVENT_PLAY_WHEN_READY_CHANGED,
+                Player.EVENT_IS_PLAYING_CHANGED,
+                Player.EVENT_SHUFFLE_MODE_ENABLED_CHANGED,
+                Player.EVENT_REPEAT_MODE_CHANGED,
+                Player.EVENT_TIMELINE_CHANGED,
+            )
+        ) {
+            updateIsland()
+        }
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -332,25 +346,33 @@ class DynamicIslandService : Service(), Player.Listener {
 
     private fun loadArtwork(url: String?) {
         if (url.isNullOrBlank()) {
+            lastLoadedArtworkUrl = null
+            artworkLoadJob?.cancel()
             islandView.setArtwork(null)
             return
         }
-        scope.launch {
+        if (url == lastLoadedArtworkUrl) return
+        lastLoadedArtworkUrl = url
+        artworkLoadJob?.cancel()
+        artworkLoadJob = scope.launch {
             val bitmap =
                 withContext(Dispatchers.IO) {
                     runCatching {
                         val result =
-                            ImageLoader(this@DynamicIslandService).execute(
+                            this@DynamicIslandService.imageLoader.execute(
                                 ImageRequest
                                     .Builder(this@DynamicIslandService)
                                     .data(url)
+                                    .size(192, 192)
                                     .allowHardware(false)
                                     .build()
                             )
                         (result as? SuccessResult)?.drawable?.toBitmap()
                     }.getOrNull()
                 }
-            islandView.setArtwork(bitmap)
+            if (isActive && url == lastLoadedArtworkUrl) {
+                islandView.setArtwork(bitmap)
+            }
         }
     }
 
@@ -996,6 +1018,8 @@ private class DynamicIslandView(
 
     override fun onDetachedFromWindow() {
         removeCallbacks(animationRunnable)
+        morphAnimator?.cancel()
+        morphAnimator = null
         super.onDetachedFromWindow()
     }
 

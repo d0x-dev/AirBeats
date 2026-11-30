@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiManager
+import android.os.Build
 import android.os.PowerManager
 import androidx.annotation.OptIn
 import androidx.media3.common.C
@@ -33,16 +34,41 @@ internal class CastStreamServer(
 ) : NanoHTTPD(address, 0) {
 
     private val wakeLock = context.getSystemService(PowerManager::class.java)
-        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AirBeats:CastStream")
+        .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AirBeats:CastStream").apply {
+            setReferenceCounted(false)
+        }
     private val wifiLock = context.getSystemService(WifiManager::class.java)
-        .createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AirBeats:CastStream")
+        .createWifiLock(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            } else {
+                @Suppress("DEPRECATION")
+                WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            },
+            "AirBeats:CastStream",
+        ).apply {
+            setReferenceCounted(false)
+        }
 
     private data class StreamEntry(val path: String, val source: ResolvedCastStream)
     @Volatile private var currentStream: StreamEntry? = null
 
+    private fun ensureLocksAcquired() {
+        if (!wakeLock.isHeld) {
+            wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        } else {
+            // Refresh timeout on new track / active range serve so long cast sessions never stall
+            wakeLock.acquire(WAKE_LOCK_TIMEOUT_MS)
+        }
+        if (!wifiLock.isHeld) {
+            wifiLock.acquire()
+        }
+    }
+
     fun publish(source: ResolvedCastStream): String {
         val path = "/${UUID.randomUUID()}"
         currentStream = StreamEntry(path, source)
+        ensureLocksAcquired()
         return "http://$address:$listeningPort$path"
     }
 
@@ -61,6 +87,7 @@ internal class CastStreamServer(
         if (selected == null || session.uri != selected.path) {
             return newFixedLengthResponse(Response.Status.NOT_FOUND, MIME_PLAINTEXT, "Not found")
         }
+        ensureLocksAcquired()
         if (session.method == Method.OPTIONS) return cors(newFixedLengthResponse(""))
         if (session.method != Method.GET && session.method != Method.HEAD) {
             return newFixedLengthResponse(Response.Status.METHOD_NOT_ALLOWED, MIME_PLAINTEXT, "Method not allowed")
@@ -148,6 +175,7 @@ internal class CastStreamServer(
 
     companion object {
         private const val SOCKET_READ_TIMEOUT = 30000
+        private const val WAKE_LOCK_TIMEOUT_MS = 30 * 60 * 1000L
 
         fun create(context: Context): CastStreamServer {
             val manager = context.getSystemService(ConnectivityManager::class.java)
@@ -162,8 +190,7 @@ internal class CastStreamServer(
             val server = CastStreamServer(context, address)
             try {
                 server.start(SOCKET_READ_TIMEOUT, true)
-                server.wakeLock.acquire(10 * 60 * 1000L /*10 min safety timeout*/)
-                server.wifiLock.acquire()
+                server.ensureLocksAcquired()
                 return server
             } catch (error: Exception) {
                 server.stop()
