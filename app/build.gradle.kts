@@ -94,7 +94,7 @@ android {
         minSdk = 24
         targetSdk = 35
         versionCode = 247
-        versionName = "6.3.1"
+        versionName = "6.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Keep the app's supported languages while stripping unrelated third-party library locales
