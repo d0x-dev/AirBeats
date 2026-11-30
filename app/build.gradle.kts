@@ -93,8 +93,8 @@ android {
         applicationId = "com.darkxvenom.airbeats"
         minSdk = 24
         targetSdk = 35
-        versionCode = 246
-        versionName = "6.3.0"
+        versionCode = 247
+        versionName = "6.3.1"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // Keep the app's supported languages while stripping unrelated third-party library locales
