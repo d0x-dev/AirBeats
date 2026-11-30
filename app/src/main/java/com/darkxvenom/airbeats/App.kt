@@ -109,12 +109,12 @@ class App : LocaleAwareApplication(), ImageLoaderFactory {
                 startedActivities++
             }
             override fun onActivityStopped(activity: Activity) {
-                startedActivities--
+                startedActivities = (startedActivities - 1).coerceAtLeast(0)
                 if (startedActivities <= 0) {
                     GlobalScope.launch(Dispatchers.IO) {
                         tryOrNull {
                             val success = AutoBackupManager.createAutoBackup(this@App, database)
-                            if (success) {
+                            if (success && dataStore.get(com.darkxvenom.airbeats.constants.CloudBackupEnabledKey, false)) {
                                 val file = AutoBackupManager.getAutoBackupFile(this@App)
                                 AutoBackupManager.uploadToCloud(this@App, file)
                             }
@@ -183,14 +183,17 @@ class App : LocaleAwareApplication(), ImageLoaderFactory {
         }
 
         if (dataStore[ProxyEnabledKey] == true) {
-            try {
-                YouTube.proxy = Proxy(
-                    dataStore[ProxyTypeKey].toEnum(defaultValue = Proxy.Type.HTTP),
-                    dataStore[ProxyUrlKey]!!.toInetSocketAddress()
-                )
-            } catch (e: Exception) {
-                Toast.makeText(this, "Failed to parse proxy url.", LENGTH_SHORT).show()
-                reportException(e)
+            val proxyUrl = dataStore[ProxyUrlKey]?.takeIf { it.isNotBlank() }
+            if (proxyUrl != null) {
+                try {
+                    YouTube.proxy = Proxy(
+                        dataStore[ProxyTypeKey].toEnum(defaultValue = Proxy.Type.HTTP),
+                        proxyUrl.toInetSocketAddress()
+                    )
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Failed to parse proxy url.", LENGTH_SHORT).show()
+                    reportException(e)
+                }
             }
         }
 
@@ -207,7 +210,7 @@ class App : LocaleAwareApplication(), ImageLoaderFactory {
         }
         GlobalScope.launch(Dispatchers.IO) {
             dataStore.data
-                .map { it[SpotifyCookieKey] }
+                .map { it[SpotifyCookieKey]?.let { raw -> com.darkxvenom.airbeats.utils.CryptoManager.decrypt(raw) } }
                 .distinctUntilChanged()
                 .collect { spDc ->
                     if (!spDc.isNullOrBlank() && com.darkxvenom.airbeats.spotify.Spotify.accessToken.isNullOrBlank()) {
@@ -262,7 +265,7 @@ class App : LocaleAwareApplication(), ImageLoaderFactory {
         }
         GlobalScope.launch {
             dataStore.data
-                .map { it[InnerTubeCookieKey] }
+                .map { it[InnerTubeCookieKey]?.let { raw -> com.darkxvenom.airbeats.utils.CryptoManager.decrypt(raw) } }
                 .distinctUntilChanged()
                 .collect { cookie ->
                     try {
@@ -306,6 +309,16 @@ class App : LocaleAwareApplication(), ImageLoaderFactory {
                     .build()
             }
             .build()
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            runCatching {
+                coil.Coil.imageLoader(this).memoryCache?.trimMemory(level)
+            }
+        }
     }
 
     override fun startForegroundService(service: android.content.Intent?): android.content.ComponentName? {

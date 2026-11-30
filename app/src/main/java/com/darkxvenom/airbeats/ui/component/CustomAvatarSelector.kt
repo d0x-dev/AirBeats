@@ -292,32 +292,14 @@ fun AvatarSelector(
             uiState = uiState.copy(isLoading = true, error = null)
 
             coroutineScope.launch {
-                val result = saveImageToInternalStorage(context, it)
+                val result = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                    saveImageToInternalStorage(context, it)
+                }
                 result.fold(
                     onSuccess = { savedFile ->
                         val savedUri = Uri.fromFile(savedFile)
-                        // Upload to Filebin
-                        var cloudUrl: String? = null
-                        try {
-                            val client = okhttp3.OkHttpClient()
-                            val binId = java.util.UUID.randomUUID().toString().replace("-", "").take(12)
-                            
-                            val mediaType = "image/*".toMediaTypeOrNull()
-                            val fileBody = savedFile.asRequestBody(mediaType)
-                            val request = okhttp3.Request.Builder()
-                                .url("https://filebin.net/$binId/avatar.jpg")
-                                .put(fileBody)
-                                .build()
-                            client.newCall(request).execute().use { response ->
-                                if (response.isSuccessful) {
-                                    cloudUrl = "https://filebin.net/$binId/avatar.jpg"
-                                }
-                            }
-                        } catch (e: Exception) {
-                            Log.e("AvatarSelector", "Failed to upload to filebin", e)
-                        }
-                        
-                        avatarManager.saveAvatarSelection(AvatarSelection.Custom(savedUri.toString(), cloudUrl))
+                        // Keep personal gallery avatars strictly local on-device for user privacy
+                        avatarManager.saveAvatarSelection(AvatarSelection.Custom(savedUri.toString(), null))
                     },
                     onFailure = { exception ->
                         uiState = uiState.copy(

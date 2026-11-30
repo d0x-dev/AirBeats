@@ -143,10 +143,7 @@ object RemoteConfigManager {
     }
 
     private val httpClient by lazy {
-        OkHttpClient.Builder()
-            .connectTimeout(5, TimeUnit.SECONDS)
-            .readTimeout(5, TimeUnit.SECONDS)
-            .build()
+        SharedOkHttp.clientWithTimeouts(connectSeconds = 5, readSeconds = 5, writeSeconds = 5)
     }
 
     private suspend fun fetchFromFirebase() {

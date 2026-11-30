@@ -156,8 +156,8 @@ import androidx.media3.exoplayer.offline.DownloadRequest
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.navigation.NavController
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.darkxvenom.airbeats.LocalDatabase
 import com.darkxvenom.airbeats.LocalDownloadUtil
@@ -541,52 +541,6 @@ fun BottomSheetPlayer(
     val surfaceColor = MaterialTheme.colorScheme.surface
     val fallbackColorArgb = surfaceColor.toArgb()
 
-    LaunchedEffect(mediaMetadata, playerBackground, fallbackColorArgb) {
-        // Update image URL for smooth transitions
-        backgroundImageUrl = mediaMetadata?.thumbnailUrl?.highQualityThumbnail()
-
-        if (useBlackBackground && playerBackground != PlayerBackgroundStyle.BLUR) {
-            gradientColors = listOf(Color.Black, Color.Black)
-        }
-        if (useBlackBackground && playerBackground != PlayerBackgroundStyle.GRADIENT) {
-            gradientColors = listOf(Color.Black, Color.Black)
-        } else if (playerBackground == PlayerBackgroundStyle.GRADIENT) {
-            withContext(Dispatchers.IO) {
-                val result = runCatching {
-                    ImageLoader(context)
-                        .execute(
-                            ImageRequest
-                                .Builder(context)
-                                .data(mediaMetadata?.thumbnailUrl?.highQualityThumbnail())
-                                .allowHardware(false)
-                                .build(),
-                        ).drawable as? BitmapDrawable
-                }.getOrNull()
-
-                result?.bitmap?.let { rawBitmap ->
-                    val bitmap = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O && rawBitmap.config == android.graphics.Bitmap.Config.HARDWARE) {
-                        rawBitmap.copy(android.graphics.Bitmap.Config.ARGB_8888, false) ?: rawBitmap
-                    } else rawBitmap
-                    val palette = Palette.from(bitmap)
-                        .maximumColorCount(8)
-                        .resizeBitmapArea(100 * 100)
-                        .generate()
-
-                    val extractedColors = PlayerColorExtractor.extractGradientColors(
-                        palette = palette,
-                        fallbackColor = fallbackColorArgb
-                    )
-
-                    withContext(Dispatchers.Main) {
-                        gradientColors = extractedColors
-                    }
-                }
-            }
-        } else {
-            gradientColors = emptyList()
-        }
-    }
-
     var spotifyColors by remember {
         mutableStateOf<List<Color>>(emptyList())
     }
@@ -594,15 +548,29 @@ fun BottomSheetPlayer(
         mutableStateOf<Pair<Color, Color>?>(null)
     }
 
-    LaunchedEffect(mediaMetadata, fallbackColorArgb) {
-        val metadata = mediaMetadata ?: return@LaunchedEffect
+    LaunchedEffect(mediaMetadata, playerBackground, useBlackBackground, fallbackColorArgb) {
+        val thumbnailUrl = mediaMetadata?.thumbnailUrl?.highQualityThumbnail()
+        backgroundImageUrl = thumbnailUrl
+
+        val forceBlackGradient =
+            (useBlackBackground && playerBackground != PlayerBackgroundStyle.BLUR) ||
+                (useBlackBackground && playerBackground != PlayerBackgroundStyle.GRADIENT)
+        if (forceBlackGradient) {
+            gradientColors = listOf(Color.Black, Color.Black)
+        } else if (playerBackground != PlayerBackgroundStyle.GRADIENT) {
+            gradientColors = emptyList()
+        }
+
+        if (thumbnailUrl.isNullOrBlank()) return@LaunchedEffect
+
         withContext(Dispatchers.IO) {
             val result = runCatching {
-                ImageLoader(context)
+                context.imageLoader
                     .execute(
                         ImageRequest
                             .Builder(context)
-                            .data(metadata.thumbnailUrl?.highQualityThumbnail())
+                            .data(thumbnailUrl)
+                            .size(128, 128)
                             .allowHardware(false)
                             .build(),
                     ).drawable as? BitmapDrawable
@@ -635,6 +603,9 @@ fun BottomSheetPlayer(
                 } else null
 
                 withContext(Dispatchers.Main) {
+                    if (!forceBlackGradient && playerBackground == PlayerBackgroundStyle.GRADIENT) {
+                        gradientColors = extractedColors
+                    }
                     spotifyColors = extractedColors
                     betterArtworkSeeds = seeds
                 }
@@ -3141,10 +3112,16 @@ private fun SpotifyPlayerBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val isBlurDisabled = com.darkxvenom.airbeats.utils.isBlurDisabled()
+    val context = LocalContext.current
     Box(modifier = modifier.background(Color.Black)) {
         if (!isBlurDisabled) {
             AsyncImage(
-                model = thumbnailUrl?.highQualityThumbnail(),
+                model = thumbnailUrl?.highQualityThumbnail()?.let { url ->
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .size(256, 256)
+                        .build()
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

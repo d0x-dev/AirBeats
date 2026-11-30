@@ -62,8 +62,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.Player
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.imageLoader
 import coil.request.ImageRequest
 import androidx.compose.runtime.DisposableEffect
 import com.darkxvenom.airbeats.LocalDatabase
@@ -105,6 +105,7 @@ fun SpotifyLyrics(
     val context = LocalContext.current
 
     val mediaMetadata by playerConnection.mediaMetadata.collectAsState()
+    val currentSong by playerConnection.currentSong.collectAsState(initial = null)
     val serviceLyricsEntity by playerConnection.currentLyrics.collectAsState(initial = null)
     var fetchedLyricsEntity by remember { mutableStateOf<LyricsEntity?>(null) }
     val currentLyricsEntity = fetchedLyricsEntity ?: serviceLyricsEntity
@@ -175,15 +176,19 @@ fun SpotifyLyrics(
         val thumbnailUrl = mediaMetadata?.thumbnailUrl?.highQualityThumbnail() ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             val bitmap = runCatching {
-                (ImageLoader(context).execute(
+                (context.imageLoader.execute(
                     ImageRequest.Builder(context)
                         .data(thumbnailUrl)
+                        .size(128, 128)
                         .allowHardware(false)
                         .build()
                 ).drawable as? BitmapDrawable)?.bitmap
             }.getOrNull() ?: return@withContext
 
-            val palette = Palette.from(bitmap).generate()
+            val palette = Palette.from(bitmap)
+                .maximumColorCount(8)
+                .resizeBitmapArea(100 * 100)
+                .generate()
             val swatch = palette.darkVibrantSwatch
                 ?: palette.darkMutedSwatch
                 ?: palette.vibrantSwatch
@@ -229,11 +234,14 @@ fun SpotifyLyrics(
         }
     }
 
-    LaunchedEffect(playbackState) {
+    LaunchedEffect(playbackState, isPlaying) {
+        position = sliderPosition ?: playerConnection.player.currentPosition
+        duration = playerConnection.player.duration
+        if (!isPlaying) return@LaunchedEffect
         while (isActive) {
             position = sliderPosition ?: playerConnection.player.currentPosition
             duration = playerConnection.player.duration
-            delay(16)
+            delay(50L)
         }
     }
 
@@ -260,7 +268,12 @@ fun SpotifyLyrics(
     ) {
         if (!isBlurDisabled) {
             AsyncImage(
-                model = mediaMetadata?.thumbnailUrl?.highQualityThumbnail(),
+                model = mediaMetadata?.thumbnailUrl?.highQualityThumbnail()?.let { url ->
+                    ImageRequest.Builder(context)
+                        .data(url)
+                        .size(256, 256)
+                        .build()
+                },
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -321,7 +334,12 @@ fun SpotifyLyrics(
                         overflow = TextOverflow.Ellipsis,
                     )
                 }
-                SpotifyLyricsIconButton(R.drawable.favorite_border) {}
+                val isLiked = currentSong?.song?.liked == true
+                SpotifyLyricsIconButton(
+                    icon = if (isLiked) R.drawable.favorite else R.drawable.favorite_border,
+                    tint = if (isLiked) Color(0xFF1DB954) else Color.White,
+                    onClick = playerConnection::toggleLike
+                )
                 SpotifyLyricsIconButton(R.drawable.more_vert) {
                     mediaMetadata?.let { metadata ->
                         menuState.show {
@@ -345,7 +363,10 @@ fun SpotifyLyrics(
                             .fillMaxWidth()
                             .padding(horizontal = 50.dp)
                     ) {
-                        items(lines.size) { index ->
+                        items(
+                            count = lines.size,
+                            key = { index -> "${lines[index].time}_$index" }
+                        ) { index ->
                             val isCurrent = index == activeLineIndex
                             val isPast = index < activeLineIndex
                             val item = lines[index]
@@ -438,6 +459,7 @@ fun SpotifyLyrics(
 private fun SpotifyLyricsIconButton(
     icon: Int,
     enabled: Boolean = true,
+    tint: Color = Color.White,
     onClick: () -> Unit,
 ) {
     Box(
@@ -450,7 +472,7 @@ private fun SpotifyLyricsIconButton(
         Image(
             painter = painterResource(icon),
             contentDescription = null,
-            colorFilter = ColorFilter.tint(Color.White.copy(alpha = if (enabled) 1f else 0.35f)),
+            colorFilter = ColorFilter.tint(tint.copy(alpha = if (enabled) 1f else 0.35f)),
             modifier = Modifier.size(25.dp)
         )
     }

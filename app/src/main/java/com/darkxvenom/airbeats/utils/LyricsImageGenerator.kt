@@ -26,7 +26,7 @@ import androidx.core.content.FileProvider
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.graphics.withTranslation
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.darkxvenom.airbeats.R
 import kotlinx.coroutines.Dispatchers
@@ -302,13 +302,12 @@ object ComposeToImage {
     private suspend fun loadCoverArtwork(context: Context, coverArtUrl: String?): Bitmap? {
         if (coverArtUrl.isNullOrEmpty()) return null
         return try {
-            val imageLoader = ImageLoader(context)
             val request = ImageRequest.Builder(context)
                 .data(coverArtUrl)
                 .size(800, 800)
                 .allowHardware(false)
                 .build()
-            val result = imageLoader.execute(request)
+            val result = context.imageLoader.execute(request)
             result.drawable?.toBitmap(800, 800, Bitmap.Config.ARGB_8888)
         } catch (e: Exception) {
             e.printStackTrace()

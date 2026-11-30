@@ -406,10 +406,17 @@ class BackupRestoreViewModel @Inject constructor(
                     }
 
                     else -> {
-                        if (entry.name.startsWith("playlist_images/")) {
-                            val relName = entry.name.removePrefix("playlist_images/")
-                            if (relName.isNotBlank()) {
-                                val destFile = context.filesDir / "playlist_images" / relName
+                        if (entry.name.startsWith("playlist_images/") && !entry.isDirectory) {
+                            val relName = entry.name.removePrefix("playlist_images/").replace('\\', '/').trimStart('/')
+                            val imagesDir = context.filesDir / "playlist_images"
+                            val destFile = imagesDir / relName
+                            val baseCanonical = runCatching { imagesDir.canonicalPath }.getOrNull()
+                            val destCanonical = runCatching { destFile.canonicalPath }.getOrNull()
+                            if (relName.isNotBlank() &&
+                                baseCanonical != null &&
+                                destCanonical != null &&
+                                destCanonical.startsWith(baseCanonical + File.separator)
+                            ) {
                                 destFile.parentFile?.mkdirs()
                                 destFile.outputStream().use { outputStream ->
                                     inputStream.copyTo(outputStream)
@@ -434,6 +441,7 @@ class BackupRestoreViewModel @Inject constructor(
                 val lines = stream.bufferedReader().readLines()
                 lines.forEachIndexed { _, line ->
                     val parts = line.split(",").map { it.trim() }
+                    if (parts.size < 2 || parts[0].isBlank()) return@forEachIndexed
                     val title = parts[0]
                     val artistStr = parts[1]
 

@@ -46,7 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
-import coil.ImageLoader
+import coil.imageLoader
 import coil.request.ImageRequest
 import com.darkxvenom.airbeats.R
 import com.darkxvenom.airbeats.models.MediaMetadata
@@ -273,9 +273,8 @@ fun ShareLyricsImageCustomizationSheet(
         if (coverUrl != null) {
             withContext(Dispatchers.IO) {
                 try {
-                    val loader = ImageLoader(context)
-                    val req = ImageRequest.Builder(context).data(coverUrl).allowHardware(false).build()
-                    val drawable = loader.execute(req).drawable
+                    val req = ImageRequest.Builder(context).data(coverUrl).size(128, 128).allowHardware(false).build()
+                    val drawable = context.imageLoader.execute(req).drawable
                     if (drawable != null) {
                         val bitmap = drawable.toBitmap()
                         val palette = Palette.from(bitmap).generate()

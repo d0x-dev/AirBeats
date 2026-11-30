@@ -1022,7 +1022,6 @@ private fun SpotifyHeader(
                                 )
                             }
                             if (isAirBeatsHome) {
-                                val context = androidx.compose.ui.platform.LocalContext.current
                                 val statsViewModel = com.darkxvenom.airbeats.ui.utils.safeHiltViewModel<com.darkxvenom.airbeats.viewmodels.StatsViewModel>()
                                 val totalHours by (statsViewModel?.totalListenHours ?: kotlinx.coroutines.flow.flowOf(0.0)).collectAsState(initial = 0.0)
                                 val currentRank = androidx.compose.runtime.remember(totalHours) {
@@ -1032,7 +1031,6 @@ private fun SpotifyHeader(
                                 val displayedRank by rankPrefMgr.displayedRank.collectAsState(initial = null)
 
                                 currentRank?.let { rank ->
-                                    val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
                                     var showBadgeSelector by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
                                     Spacer(modifier = Modifier.width(6.dp))
                                     com.darkxvenom.airbeats.ui.component.RankBadge(
@@ -1164,7 +1162,7 @@ private fun SpotifySectionTitle(title: String) {
 @Composable
 private fun SpotifyLocalRow(items: List<Song>, playerConnection: com.darkxvenom.airbeats.playback.PlayerConnection) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(items) { song ->
+        items(items, key = { it.id }) { song ->
             SpotifyCoverCard(
                 title = song.song.title,
                 subtitle = song.artists.joinToString { it.name },
@@ -1178,7 +1176,7 @@ private fun SpotifyLocalRow(items: List<Song>, playerConnection: com.darkxvenom.
 @Composable
 private fun SpotifyYtRow(items: List<YTItem>, navController: NavController, playerConnection: com.darkxvenom.airbeats.playback.PlayerConnection) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        items(items) { item ->
+        items(items, key = { "${it.id}_${it::class.simpleName}" }) { item ->
             SpotifyCoverCard(
                 title = item.title,
                 subtitle = when (item) {

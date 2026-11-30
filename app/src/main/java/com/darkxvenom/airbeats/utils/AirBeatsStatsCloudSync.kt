@@ -23,6 +23,9 @@ object AirBeatsStatsCloudSync {
         namePreferenceManager: NamePreferenceManager,
     ): Result<GlobalStatsBoard>? {
         val preferences = context.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+        if (!context.dataStore.get(com.darkxvenom.airbeats.constants.CloudStatsSyncEnabledKey, true)) {
+            return null
+        }
         val userId = resolveStableUserId(context, namePreferenceManager, preferences)
         val cloudClient = AirBeatsStatsCloudClient()
 
@@ -46,7 +49,7 @@ object AirBeatsStatsCloudSync {
     ): LocalStatsUpload? {
         val isNameSet = namePreferenceManager.isNameSet.first()
         val settings = context.dataStore.data.first()
-        val settingsEmail = settings[com.darkxvenom.airbeats.constants.AccountEmailKey]?.trim()?.takeIf { it.isNotBlank() }
+        val settingsEmail = settings.getDecrypted(com.darkxvenom.airbeats.constants.AccountEmailKey)?.trim()?.takeIf { it.isNotBlank() }
         val managerEmail = namePreferenceManager.accountEmail.first().trim().takeIf { it.isNotBlank() }
         val effectiveEmail = (managerEmail ?: settingsEmail).normalizedEmail()
 
@@ -55,7 +58,7 @@ object AirBeatsStatsCloudSync {
         val effectiveName = (managerName ?: settingsName ?: effectiveEmail?.substringBefore("@"))?.ifBlank { null }
             ?: (android.os.Build.MODEL ?: "AirBeats User")
 
-        val isSignedIn = !effectiveEmail.isNullOrBlank() || settings[com.darkxvenom.airbeats.constants.InnerTubeCookieKey]?.isNotBlank() == true || isNameSet
+        val isSignedIn = !effectiveEmail.isNullOrBlank() || settings.getDecrypted(com.darkxvenom.airbeats.constants.InnerTubeCookieKey)?.isNotBlank() == true || isNameSet
 
         // Automatically sync email and username to namePreferenceManager if missing
         if (!effectiveEmail.isNullOrBlank() && managerEmail.isNullOrBlank()) {
@@ -194,7 +197,7 @@ object AirBeatsStatsCloudSync {
         }
 
         val settings = runCatching { context.dataStore.data.first() }.getOrNull()
-        val settingsEmail = settings?.get(com.darkxvenom.airbeats.constants.AccountEmailKey)?.trim()?.takeIf { it.isNotBlank() }
+        val settingsEmail = settings?.getDecrypted(com.darkxvenom.airbeats.constants.AccountEmailKey)?.trim()?.takeIf { it.isNotBlank() }
         val settingsName = settings?.get(com.darkxvenom.airbeats.constants.AccountNameKey)?.trim()?.takeIf { it.isNotBlank() }
 
         val currentName = runCatching { namePreferenceManager.userName.first().trim() }.getOrDefault("").ifBlank { settingsName.orEmpty() }
