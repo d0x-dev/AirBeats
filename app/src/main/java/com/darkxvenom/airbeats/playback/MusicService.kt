@@ -533,6 +533,8 @@ class MusicService :
     val automixItems = MutableStateFlow<List<MediaItem>>(emptyList())
     /** Keeps a short related-track tail available when the user enables Infinite queue. */
     private var infiniteQueueLoadJob: Job? = null
+    /** Prevents concurrent watch-next requests from appending the same continuation page. */
+    private var queuePageLoadJob: Job? = null
 
     private var consecutivePlaybackErr = 0
     private var offlineBufferingJob: Job? = null
@@ -1469,6 +1471,10 @@ class MusicService :
         currentQueueLoadId++
         queueLoadingJob?.cancel()
         queueLoadingJob = null
+        queuePageLoadJob?.cancel()
+        queuePageLoadJob = null
+        infiniteQueueLoadJob?.cancel()
+        infiniteQueueLoadJob = null
         songLoadingRetryJob?.cancel()
         offlineBufferingJob?.cancel()
         offlineBufferingJob = null
@@ -1737,6 +1743,11 @@ class MusicService :
         playWhenReady: Boolean = true,
     ) {
         if (!scope.isActive) scope = CoroutineScope(Dispatchers.Main) + Job()
+        val loadJobId = ++currentQueueLoadId
+        queuePageLoadJob?.cancel()
+        queuePageLoadJob = null
+        infiniteQueueLoadJob?.cancel()
+        infiniteQueueLoadJob = null
         songLoadingRetryJob?.cancel()
         songLoadingRetryCount = 0
         waitingForNetworkConnection.value = false
@@ -1754,7 +1765,6 @@ class MusicService :
             player.prepare()
             player.playWhenReady = playWhenReady
         }
-        val loadJobId = ++currentQueueLoadId
         queueLoadingJob?.cancel()
         queueLoadingJob = scope.launch(SilentHandler) {
             val excludedSongIds = withContext(Dispatchers.IO) { database.getExcludedSongIds().toHashSet() }
@@ -1832,7 +1842,9 @@ class MusicService :
             }
 
             // Si la cola tiene 1 sola canción y Endless Queue está activo, precargar canciones relacionadas
-            if (dataStore.get(AutoLoadMoreKey, true) && !currentQueue.hasNextPage() && player.mediaItemCount <= 1) {
+            if ((dataStore.get(AutoLoadMoreKey, true) || dataStore.get(SimilarContent, true)) &&
+                !currentQueue.hasNextPage() && player.mediaItemCount <= 1
+            ) {
                 val seedId = player.currentMediaItem?.mediaId
                 if (!seedId.isNullOrBlank()) {
                     extendInfiniteQueue(seedId)
@@ -1947,24 +1959,39 @@ class MusicService :
     }
 
     fun triggerEndlessQueueIfNeeded() {
-        if (!dataStore.get(AutoLoadMoreKey, true)) return
+        if (!dataStore.get(AutoLoadMoreKey, true) && !dataStore.get(SimilarContent, true)) return
         val remaining = player.mediaItemCount - player.currentMediaItemIndex
         if (remaining <= 2) {
-            val seedId = player.currentMediaItem?.mediaId ?: player.mediaItems.lastOrNull()?.mediaId
+            val seedId = player.mediaItems.lastOrNull()?.mediaId ?: player.currentMediaItem?.mediaId
             if (!seedId.isNullOrBlank()) {
                 extendInfiniteQueue(seedId, autoPlayIfEnded = (player.playbackState == Player.STATE_ENDED))
             }
         }
     }
 
-    fun extendInfiniteQueue(seedId: String, autoPlayIfEnded: Boolean = false) {
-        if (infiniteQueueLoadJob?.isActive == true) {
-            if (autoPlayIfEnded) {
-                infiniteQueueLoadJob?.cancel()
-            } else {
-                return
-            }
+    private fun endlessQueueIdentity(item: MediaItem): String {
+        fun normalize(value: String): String = value.lowercase().filter(Char::isLetterOrDigit)
+
+        val title = item.metadata?.title.orEmpty()
+            .ifBlank { item.mediaMetadata.title?.toString().orEmpty() }
+        val artist = item.metadata?.artists?.firstOrNull()?.name.orEmpty()
+            .ifBlank { item.mediaMetadata.artist?.toString().orEmpty() }
+        val normalizedTitle = normalize(title)
+        return if (normalizedTitle.isBlank()) "id:${item.mediaId}" else "$normalizedTitle|${normalize(artist)}"
+    }
+
+    private fun filterNewEndlessQueueItems(items: List<MediaItem>): List<MediaItem> {
+        val existingIds = player.mediaItems.mapTo(HashSet()) { it.mediaId }
+        val existingIdentities = player.mediaItems.mapTo(HashSet()) { endlessQueueIdentity(it) }
+        return items.filter { item ->
+            item.mediaId.isNotBlank() && existingIds.add(item.mediaId) &&
+                existingIdentities.add(endlessQueueIdentity(item))
         }
+    }
+
+    fun extendInfiniteQueue(seedId: String, autoPlayIfEnded: Boolean = false) {
+        if (infiniteQueueLoadJob?.isActive == true) return
+        val loadJobId = currentQueueLoadId
         infiniteQueueLoadJob = scope.launch(SilentHandler) {
             var newMediaItems: List<MediaItem> = emptyList()
 
@@ -1989,17 +2016,13 @@ class MusicService :
             }
 
             // 3. Query YouTube Radio (Automix Next / Up Next recommendations)
-            if (isNetworkConnected.value && !effectiveYtId.isNullOrBlank()) {
+            if (dataStore.get(SimilarContent, true) && isNetworkConnected.value && !effectiveYtId.isNullOrBlank()) {
                 try {
                     val nextResult = withContext(Dispatchers.IO) {
                         YouTube.next(WatchEndpoint(videoId = effectiveYtId)).getOrNull()
                     }
                     val candidateSongs = nextResult?.items.orEmpty()
-                    val existingIds = player.mediaItems.map { it.mediaId }.toHashSet()
-                    newMediaItems = candidateSongs
-                        .map { it.toMediaItem() }
-                        .filter { it.mediaId.isNotBlank() && existingIds.add(it.mediaId) }
-                        .take(15)
+                    newMediaItems = filterNewEndlessQueueItems(candidateSongs.map { it.toMediaItem() }).take(15)
 
                     // Fallback to relatedEndpoint if candidateSongs was empty
                     val relEp = nextResult?.relatedEndpoint
@@ -2007,10 +2030,7 @@ class MusicService :
                         val relatedSongs = withContext(Dispatchers.IO) {
                             YouTube.related(relEp).getOrNull()?.songs.orEmpty()
                         }
-                        newMediaItems = relatedSongs
-                            .map { it.toMediaItem() }
-                            .filter { it.mediaId.isNotBlank() && existingIds.add(it.mediaId) }
-                            .take(15)
+                        newMediaItems = filterNewEndlessQueueItems(relatedSongs.map { it.toMediaItem() }).take(15)
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to load YouTube next radio for $effectiveYtId", e)
@@ -2025,21 +2045,13 @@ class MusicService :
                         val jsSongs = withContext(Dispatchers.IO) {
                             com.darkxvenom.airbeats.jiosaavn.JioSaavnApi.searchSongs(query).getOrNull().orEmpty()
                         }
-                        val existingIds = player.mediaItems.map { it.mediaId }.toHashSet()
-                        newMediaItems = jsSongs
-                            .map { it.toMediaItem() }
-                            .filter { it.mediaId.isNotBlank() && existingIds.add(it.mediaId) }
-                            .take(15)
+                        newMediaItems = filterNewEndlessQueueItems(jsSongs.map { it.toMediaItem() }).take(15)
                     }
                     if (newMediaItems.isEmpty()) {
                         val trendingSongs = withContext(Dispatchers.IO) {
                             com.darkxvenom.airbeats.jiosaavn.JioSaavnApi.getTrendingSongs().getOrNull().orEmpty()
                         }
-                        val existingIds = player.mediaItems.map { it.mediaId }.toHashSet()
-                        newMediaItems = trendingSongs
-                            .map { it.toMediaItem() }
-                            .filter { it.mediaId.isNotBlank() && existingIds.add(it.mediaId) }
-                            .take(15)
+                        newMediaItems = filterNewEndlessQueueItems(trendingSongs.map { it.toMediaItem() }).take(15)
                     }
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed JioSaavn fallback for endless queue", e)
@@ -2049,7 +2061,6 @@ class MusicService :
             // 5. Offline database / cache fallback
             if (newMediaItems.isEmpty()) {
                 try {
-                    val existingIds = player.mediaItems.map { it.mediaId }.toHashSet()
                     val allDbSongs = withContext(Dispatchers.IO) {
                         database.allSongs().first()
                     }
@@ -2061,15 +2072,7 @@ class MusicService :
                         allDbSongs
                     }
 
-                    val unusedSongs = availableSongs.filter { existingIds.add(it.id) }
-                    if (unusedSongs.isNotEmpty()) {
-                        newMediaItems = unusedSongs.shuffled().take(15).map { it.toMediaItem() }
-                    } else if (availableSongs.isNotEmpty()) {
-                        newMediaItems = availableSongs.filter { it.id != seedId }.shuffled().take(15).map { it.toMediaItem() }
-                        if (newMediaItems.isEmpty()) {
-                            newMediaItems = availableSongs.take(1).map { it.toMediaItem() }
-                        }
-                    }
+                    newMediaItems = filterNewEndlessQueueItems(availableSongs.shuffled().map { it.toMediaItem() }).take(15)
                 } catch (e: Exception) {
                     Log.w(TAG, "Failed to load offline/cached songs for infinite queue", e)
                 }
@@ -2077,6 +2080,7 @@ class MusicService :
 
             val excludedSongIds = withContext(Dispatchers.IO) { database.getExcludedSongIds().toHashSet() }
             newMediaItems = newMediaItems.filter { it.mediaId !in excludedSongIds }
+            if (loadJobId != currentQueueLoadId) return@launch
 
             if (newMediaItems.isNotEmpty() && player.playbackState != STATE_IDLE) {
                 val previousCount = player.mediaItemCount
@@ -2089,18 +2093,23 @@ class MusicService :
                     player.play()
                 }
             } else if (player.playbackState == Player.STATE_ENDED) {
-                // If absolutely no new items could be fetched, cycle queue from the start
-                if (player.mediaItemCount > 0) {
-                    player.seekToDefaultPosition(0)
-                    player.prepare()
-                    player.play()
-                }
+                Log.i(TAG, "Endless Queue: no new unique songs were available; leaving playback ended")
             }
         }
     }
 
     fun startRadioSeamlessly() {
         val currentMediaMetadata = player.currentMetadata ?: return
+        val radioQueue = YouTubeQueue(
+            endpoint = WatchEndpoint(videoId = currentMediaMetadata.id),
+            deduplicateContinuationItems = true,
+        )
+        val loadJobId = ++currentQueueLoadId
+        queuePageLoadJob?.cancel()
+        queuePageLoadJob = null
+        infiniteQueueLoadJob?.cancel()
+        infiniteQueueLoadJob = null
+        currentQueue = radioQueue
 
         // Guardar canción actual
         val currentSong = player.currentMediaItem
@@ -2114,11 +2123,9 @@ class MusicService :
         }
 
         scope.launch(SilentHandler) {
-            val radioQueue = YouTubeQueue(
-                endpoint = WatchEndpoint(videoId = currentMediaMetadata.id)
-            )
             val excludedSongIds = withContext(Dispatchers.IO) { database.getExcludedSongIds().toHashSet() }
             val initialStatus = radioQueue.getInitialStatus().filterExcluded(excludedSongIds)
+            if (loadJobId != currentQueueLoadId || radioQueue !== currentQueue) return@launch
 
             if (initialStatus.title != null) {
                 queueTitle = initialStatus.title
@@ -2126,7 +2133,6 @@ class MusicService :
 
             // Agregar canciones de radio después de la canción actual
             player.addMediaItems(initialStatus.items.drop(1))
-            currentQueue = radioQueue
         }
     }
 
@@ -2994,30 +3000,44 @@ class MusicService :
         // Keep the source queue paged first. When it has no continuation, Infinite queue
         // extends it with a small, de-duplicated related-track tail instead.
         val shouldExtendQueue =
-            (dataStore.get(AutoLoadMoreKey, true) || automixEnabled.value) &&
+            (dataStore.get(AutoLoadMoreKey, true) || dataStore.get(SimilarContent, true) || automixEnabled.value) &&
                 reason != Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT &&
                 player.mediaItemCount - player.currentMediaItemIndex <= 3 &&
                 !(dataStore.get(DisableLoadMoreWhenRepeatAllKey, false) && player.repeatMode == REPEAT_MODE_ALL)
 
         if (shouldExtendQueue) {
-            if (currentQueue.hasNextPage()) {
-                scope.launch(SilentHandler) {
-                    val excludedSongIds = withContext(Dispatchers.IO) { database.getExcludedSongIds().toHashSet() }
-                    val mediaItems =
-                        currentQueue.nextPage()
+            val queue = currentQueue
+            if (queue.hasNextPage()) {
+                if (queuePageLoadJob?.isActive != true) {
+                    val loadJobId = currentQueueLoadId
+                    queuePageLoadJob = scope.launch(SilentHandler) {
+                        val excludedSongIds = withContext(Dispatchers.IO) { database.getExcludedSongIds().toHashSet() }
+                        val pageItems = queue.nextPage()
                             .filterExplicit(dataStore.get(HideExplicitKey, false))
                             .filterExcluded(excludedSongIds)
-                    if (player.playbackState != STATE_IDLE && mediaItems.isNotEmpty()) {
-                        player.addMediaItems(mediaItems)
-                    } else if (mediaItems.isEmpty()) {
-                        val seedId = mediaItem?.mediaId ?: player.currentMediaItem?.mediaId
-                        if (!seedId.isNullOrBlank()) {
-                            extendInfiniteQueue(seedId)
+                        if (loadJobId != currentQueueLoadId || queue !== currentQueue) return@launch
+
+                        val mediaItems = if (queue.deduplicateContinuationItems) {
+                            val existingIds = player.mediaItems.mapTo(HashSet()) { it.mediaId }
+                            pageItems.filter { it.mediaId.isNotBlank() && existingIds.add(it.mediaId) }
+                        } else {
+                            pageItems
+                        }
+
+                        if (player.playbackState != STATE_IDLE && mediaItems.isNotEmpty()) {
+                            player.addMediaItems(mediaItems)
+                        } else if (mediaItems.isEmpty()) {
+                            val seedId = player.mediaItems.lastOrNull()?.mediaId
+                                ?: mediaItem?.mediaId
+                                ?: player.currentMediaItem?.mediaId
+                            if (!seedId.isNullOrBlank()) extendInfiniteQueue(seedId)
                         }
                     }
                 }
             } else {
-                val seedId = mediaItem?.mediaId ?: player.currentMediaItem?.mediaId
+                val seedId = player.mediaItems.lastOrNull()?.mediaId
+                    ?: mediaItem?.mediaId
+                    ?: player.currentMediaItem?.mediaId
                 if (!seedId.isNullOrBlank()) {
                     extendInfiniteQueue(seedId)
                 }
@@ -3115,7 +3135,7 @@ class MusicService :
             }
 
             // 4. Si Endless Queue (AutoLoadMore) está activado, cargar más canciones y continuar
-            if (dataStore.get(AutoLoadMoreKey, true)) {
+            if (dataStore.get(AutoLoadMoreKey, true) || dataStore.get(SimilarContent, true)) {
                 val currentSeedId = player.currentMediaItem?.mediaId
                     ?: player.mediaItems.lastOrNull()?.mediaId
                 if (!currentSeedId.isNullOrBlank()) {
@@ -4778,6 +4798,10 @@ class MusicService :
             currentQueueLoadId++
             queueLoadingJob?.cancel()
             queueLoadingJob = null
+            queuePageLoadJob?.cancel()
+            queuePageLoadJob = null
+            infiniteQueueLoadJob?.cancel()
+            infiniteQueueLoadJob = null
             songLoadingRetryJob?.cancel()
             offlineBufferingJob?.cancel()
             offlineBufferingJob = null
