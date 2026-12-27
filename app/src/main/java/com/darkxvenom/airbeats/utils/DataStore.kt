@@ -116,7 +116,7 @@ suspend fun DataStore<Preferences>.initializeCache() {
         val decryptedValue = if (value is String && cacheKey in SENSITIVE_PREFERENCE_KEYS) {
             if (value.isNotEmpty() && !value.startsWith(CryptoManager.ENC_PREFIX)) {
                 @Suppress("UNCHECKED_CAST")
-                (key as? Preferences.Key<String>)?.let { keysToEncrypt.add(it to value) }
+                (key as? Preferences.Key<String>)?.let { keysToEncrypt.add(kotlin.Pair(it, value)) }
             }
             CryptoManager.decrypt(value)
         } else {
