@@ -9,6 +9,7 @@ import com.darkxvenom.airbeats.constants.AudioQuality
 import com.darkxvenom.airbeats.innertube.NewPipeUtils
 import com.darkxvenom.airbeats.innertube.YouTube
 import com.darkxvenom.airbeats.innertube.models.YouTubeClient
+import com.darkxvenom.airbeats.utils.StreamClientUtils
 import kotlinx.coroutines.CancellationException
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
@@ -141,6 +142,9 @@ object StreamBackend {
             it.isUrl && !it.content.isNullOrBlank() &&
                 it.audioTrackType != AudioTrackType.DUBBED && it.averageBitrate > 0
         }
+        if (all.isEmpty()) {
+            return youtubeMuxedFallback(id, info.videoStreams.orEmpty(), avoid)
+        }
         val usable = all.filter { it.deliveryMethod == DeliveryMethod.PROGRESSIVE_HTTP }.ifEmpty { all }
         val noAvoid = usable.filter { s -> avoid.none { a -> s.codec.orEmpty().contains(a, true) } }
         val cands = noAvoid.ifEmpty { usable }
@@ -155,6 +159,14 @@ object StreamBackend {
             cands.minWith(compareBy({ kotlin.math.abs(it.averageBitrate * 1000 - target) }, { if (it.format == MediaFormat.M4A) 0 else 1 }))
         }
         val url = best.content
+        val muxedStreams = info.videoStreams.orEmpty()
+        val audioLength = runCatching { best.itagItem?.contentLength?.takeIf { it > 0 } }.getOrNull()
+        if (muxedStreams.any { it.isUrl && !it.isVideoOnly && !it.content.isNullOrBlank() } &&
+            streamHttpStatus(url, audioLength) == 403
+        ) {
+            Log.w(TAG, "Standalone YouTube audio is forbidden for $id; trying the muxed audio stream")
+            return youtubeMuxedFallback(id, muxedStreams, avoid)
+        }
         Log.d(TAG, "Resolved YouTube stream $id: ${best.format} @ ${best.averageBitrate} kbps")
         val mime = best.format?.mimeType ?: "audio/mp4"
         val expire = url.toHttpUrlOrNull()?.queryParameter("expire")?.toLongOrNull()
@@ -165,6 +177,53 @@ object StreamBackend {
             itag = runCatching { best.itagItem?.id }.getOrNull() ?: 0,
             contentLength = runCatching { best.itagItem?.contentLength?.takeIf { it > 0 } }.getOrNull(),
             expiresInSeconds = ttl, source = "YouTube",
+        )
+    }
+
+    /** Probe only when a muxed fallback exists, so ordinary tracks keep the fast path. */
+    private fun streamHttpStatus(url: String, contentLength: Long?): Int? = runCatching {
+        val profile = StreamClientUtils.resolveRequestProfile(url)
+        val request = Request.Builder().url(url)
+            .header("Range", "bytes=0-${contentLength?.takeIf { it > 0 }?.minus(1) ?: ""}")
+            .apply {
+                StreamClientUtils.applyRequestProfile(this, profile)
+            }
+            .build()
+        http.newCall(request).execute().use { it.code }
+    }.getOrNull()
+
+    /**
+     * Some child-directed videos expose only a muxed 360p stream through the
+     * extractor's SABR fallback client. ExoPlayer can extract its audio track;
+     * use this when no standalone audio exists or YouTube rejects it with 403.
+     */
+    private fun youtubeMuxedFallback(
+        id: String,
+        streams: List<org.schabi.newpipe.extractor.stream.VideoStream>,
+        avoid: Set<String>,
+    ): Resolved {
+        val muxed = streams.filter {
+            it.isUrl && !it.content.isNullOrBlank() && !it.isVideoOnly && it.bitrate > 0 &&
+                it.format?.mimeType?.startsWith("video/") == true
+        }
+        val usable = muxed.filter { stream -> avoid.none { codec -> stream.codec.orEmpty().contains(codec, true) } }
+            .ifEmpty { muxed }
+        val stream = usable.minByOrNull { it.bitrate }
+            ?: throw IllegalStateException("No standalone audio or muxed audio stream for $id")
+        val url = stream.content
+        val expire = url.toHttpUrlOrNull()?.queryParameter("expire")?.toLongOrNull()
+        val ttl = expire?.let { (it - System.currentTimeMillis() / 1000).toInt() }
+            ?.takeIf { it > 60 } ?: 5 * 3600
+        Log.d(TAG, "Resolved YouTube muxed audio fallback for $id: ${stream.resolution}")
+        return Resolved(
+            url = url,
+            mimeType = stream.format?.mimeType ?: "video/mp4",
+            codec = null,
+            bitrateBps = stream.bitrate,
+            itag = stream.itag,
+            contentLength = runCatching { stream.itagItem?.contentLength?.takeIf { it > 0 } }.getOrNull(),
+            expiresInSeconds = ttl,
+            source = "YouTube",
         )
     }
 
