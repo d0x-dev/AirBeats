@@ -7,6 +7,9 @@ import com.darkxvenom.airbeats.models.MediaMetadata
 interface Queue {
     val preloadItem: MediaMetadata?
 
+    /** Whether continuation pages should skip tracks already present in this recommendation queue. */
+    val deduplicateContinuationItems: Boolean get() = false
+
     suspend fun getInitialStatus(): Status
 
     fun hasNextPage(): Boolean
